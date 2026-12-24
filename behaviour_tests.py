@@ -1,0 +1,31 @@
+import requests as R, json, subprocess
+B="http://localhost/bf/api/"
+def q(s): return subprocess.check_output(["mysql","-N","bloodfinder_bd","-e",s]).decode().strip()
+def post(s,p,j): return s.post(B+p,json=j).json()
+def out(n,v): print(n,"->",v)
+a=R.Session()
+r=a.get(B+"donors.php?action=search&blood_group=O%2B&district=Dhaka").json()['data']['donors']
+out("anon search returns phone",[('phone' in d) for d in r])
+r=a.get(B+"requests.php?action=list").json(); l=r.get('data',{}).get('requests',[])
+out("anon request list", (len(l), list(l[0].keys()) if l else None))
+d=R.Session(); out("login",post(d,"auth.php?action=login",{"email":"donor@bloodfinder.bd","password":"donor123"})['success'])
+h=q("select password from users where id=2"); out("hash",h[:4])
+u=R.Session()
+base={"name":"T","email":"t@x.com","password":"secret1","confirmPassword":"secret1","phone":"01912345678","bloodGroup":"O-","userType":"donor","district":"Dhaka","upazila":"","address":"","weight":30,"lastDonation":"2030-01-01"}
+out("register 30kg, future last donation",post(u,"auth.php?action=register",base))
+out("dup email",post(u,"auth.php?action=register",base)['message'])
+out("bad phone",post(u,"auth.php?action=register",{**base,"email":"b@x.com","phone":"123"})['message'])
+out("bad group",post(u,"auth.php?action=register",{**base,"email":"c@x.com","phone":"01912345679","bloodGroup":"Z+"})['message'])
+out("self-register admin",post(u,"auth.php?action=register",{**base,"email":"e@x.com","phone":"01912345670","userType":"admin"})['message'])
+out("donation today",post(d,"donations.php?action=create",{"hospital_name":"X","units":1})['success'])
+out("second donation same day, 5 units",post(d,"donations.php?action=create",{"hospital_name":"X","units":5})['success'])
+out("donor still available",q("select availability,donation_count,last_donation from users where id=2"))
+out("non-admin status change",post(d,"requests.php?action=update-status",{"id":1,"status":"Fulfilled"}) if False else d.put(B+"requests.php?action=update-status",json={"id":1,"status":"Fulfilled"}).status_code)
+out("sqli search",len(a.get(B+"donors.php",params={"action":"search","keyword":"' OR '1'='1"}).json()['data'].get('donors',[])))
+n0=int(q("select count(*) from notifications"))
+req={"patientName":"P","bloodGroup":"AB+","units":1,"urgency":"Emergency","hospital":"H","district":"Dhaka","contactPerson":"C","contactPhone":"01912345678"}
+out("AB+ request",post(d,"requests.php?action=create",req)['success'])
+out("AB+ donors in Dhaka, new notifications",(q("select count(*) from users where user_type='donor' and district='Dhaka' and blood_group='AB+'"),int(q("select count(*) from notifications"))-n0))
+out("anon create",R.post(B+"requests.php?action=create",json=req).status_code)
+for i in range(30): x=post(R.Session(),"auth.php?action=login",{"email":"donor@bloodfinder.bd","password":"bad"})
+out("after 30 bad logins, good login",post(R.Session(),"auth.php?action=login",{"email":"donor@bloodfinder.bd","password":"donor123"})['success'])
